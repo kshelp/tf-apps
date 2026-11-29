@@ -8,6 +8,13 @@ data "aws_region" "current" {}
 locals {
   oidc_host = "token.actions.githubusercontent.com"
 
+  # 허용할 sub 클레임: 기존 형식(repo:<owner>/<repo>)과 immutable subject 형식(repo:<owner>@<id>/<repo>@<id>)
+  # StringEquals에 값을 여러 개 주면 그중 하나만 맞아도 된다(OR)
+  github_sub_claims = [
+    for prefix in compact(["repo:${var.github_repository}", var.github_sub_claim_prefix]) :
+    "${prefix}:ref:refs/heads/${var.github_branch}"
+  ]
+
   oidc_provider_arn = var.create_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
 
   # 리포지토리를 data 소스로 조회하지 않고 ARN을 직접 만든다.
@@ -56,7 +63,7 @@ data "aws_iam_policy_document" "trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/${var.github_branch}"]
+      values   = local.github_sub_claims
     }
   }
 }

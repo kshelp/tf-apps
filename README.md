@@ -102,6 +102,12 @@ aws iam create-open-id-connect-provider \
 
 **신뢰 정책** (`trust-policy.json`): 이 저장소(`kshelp/tf-apps`)의 `main` 브랜치에서 실행된 워크플로만 이 역할을 맡을 수 있게 제한합니다. `push`와 `workflow_dispatch` 모두 `main`에서 실행되므로 이 조건으로 충분합니다.
 
+> `sub` 값은 두 가지 형식을 함께 허용합니다. 이 저장소는 GitHub의 **immutable subject** 형식을 써서, 토큰의 `sub`에 owner·저장소 ID가 들어갑니다 (`repo:kshelp@21115109/tf-apps@1476221536:...`). 기존 형식(`repo:kshelp/tf-apps:...`)만 적으면 `Not authorized to perform sts:AssumeRoleWithWebIdentity` 오류가 납니다. 실제 접두어는 아래 명령의 `sub_claim_prefix`로 확인합니다.
+>
+> ```bash
+> curl -s https://api.github.com/repos/kshelp/tf-apps/actions/oidc/customization/sub
+> ```
+
 ```json
 {
   "Version": "2012-10-17",
@@ -115,7 +121,10 @@ aws iam create-open-id-connect-provider \
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:kshelp/tf-apps:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub": [
+            "repo:kshelp/tf-apps:ref:refs/heads/main",
+            "repo:kshelp@21115109/tf-apps@1476221536:ref:refs/heads/main"
+          ]
         }
       }
     }
@@ -193,7 +202,7 @@ module "github_actions_ecr" {
 
   github_repository    = "kshelp/tf-apps"
   github_branch        = "main"
-  ecr_repository_names = ["web", "was"] # ECR_REPO_PREFIX를 쓰면 ["myproj/web", "myproj/was"]
+  ecr_repository_names = ["dev-web", "dev-was"] # 인프라 ecr.tf의 <env>-<app>, ECR_REPO_PREFIX = "dev-"
 
   # 계정에 GitHub OIDC 공급자가 이미 있으면 false (1단계 확인 결과)
   create_oidc_provider = true
@@ -207,9 +216,10 @@ output "github_actions_role_arn" {
 | 변수                     | 기본값                         | 설명                                                                        |
 | ------------------------ | ------------------------------ | --------------------------------------------------------------------------- |
 | `github_repository`    | `kshelp/tf-apps`             | 역할을 맡을 수 있는 저장소                                                  |
+| `github_sub_claim_prefix` | `repo:kshelp@21115109/tf-apps@1476221536` | immutable subject 형식의 `sub` 접두어. 기존 형식과 함께 허용합니다. 빈 문자열이면 기존 형식만 허용 |
 | `github_branch`        | `main`                       | 역할을 맡을 수 있는 브랜치                                                  |
 | `role_name`            | `github-actions-tf-apps-ecr` | IAM 역할 이름                                                               |
-| `ecr_repository_names` | `["web", "was"]`             | push를 허용할 리포지토리 이름 (접두어 포함)                                 |
+| `ecr_repository_names` | `["dev-web", "dev-was"]`     | push를 허용할 리포지토리 이름 (접두어 포함)                                 |
 | `create_oidc_provider` | `true`                       | OIDC 공급자 생성 여부. 이미 있으면 `false`로 두면 기존 것을 조회해 씁니다 |
 | `tags`                 | `{}`                         | 생성 리소스 태그                                                            |
 
@@ -282,7 +292,7 @@ gh variable list --repo kshelp/tf-apps
 
 | 오류 메시지                                                      | 원인과 해결                                                                                                                                                                                                              |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Not authorized to perform sts:AssumeRoleWithWebIdentity`      | 신뢰 정책의 `sub`가 실제 저장소·브랜치와 다르거나, 1단계 OIDC 공급자가 없습니다. `repo:kshelp/tf-apps:ref:refs/heads/main` 철자와 대소문자를 확인하세요. `main` 이외의 브랜치에서 수동 실행해도 이 오류가 납니다. |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity`      | 신뢰 정책의 `sub`가 GitHub가 보내는 값과 다릅니다. 이 저장소는 immutable subject 형식(`repo:kshelp@21115109/tf-apps@1476221536:ref:refs/heads/main`)을 쓰므로 이 값이 신뢰 정책에 있어야 합니다. 그 밖에 저장소·브랜치가 다르거나, 1단계 OIDC 공급자가 없습니다. `repo:kshelp/tf-apps:ref:refs/heads/main` 철자와 대소문자를 확인하세요. `main` 이외의 브랜치에서 수동 실행해도 이 오류가 납니다. |
 | `Input required and not supplied: role-to-assume`              | `AWS_ROLE_ARN` Secret이 없거나 이름이 다릅니다.                                                                                                                                                                        |
 | `RepositoryNotFoundException` / `name unknown`               | ECR 리포지토리 이름 또는 `ECR_REPO_PREFIX`가 실제와 다르거나, `AWS_REGION`이 리포지토리가 있는 리전과 다릅니다.                                                                                                      |
 | push 단계에서 `denied: ... not authorized to perform: ecr:...` | 권한 정책의 `Resource` ARN(리전·계정·리포지토리 이름)이 실제와 다릅니다.                                                                                                                                             |
