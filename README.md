@@ -213,15 +213,15 @@ output "github_actions_role_arn" {
 }
 ```
 
-| 변수                     | 기본값                         | 설명                                                                        |
-| ------------------------ | ------------------------------ | --------------------------------------------------------------------------- |
-| `github_repository`    | `kshelp/tf-apps`             | 역할을 맡을 수 있는 저장소                                                  |
+| 변수                        | 기본값                                      | 설명                                                                                                 |
+| --------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `github_repository`       | `kshelp/tf-apps`                          | 역할을 맡을 수 있는 저장소                                                                           |
 | `github_sub_claim_prefix` | `repo:kshelp@21115109/tf-apps@1476221536` | immutable subject 형식의 `sub` 접두어. 기존 형식과 함께 허용합니다. 빈 문자열이면 기존 형식만 허용 |
-| `github_branch`        | `main`                       | 역할을 맡을 수 있는 브랜치                                                  |
-| `role_name`            | `github-actions-tf-apps-ecr` | IAM 역할 이름                                                               |
-| `ecr_repository_names` | `["dev-web", "dev-was"]`     | push를 허용할 리포지토리 이름 (접두어 포함)                                 |
-| `create_oidc_provider` | `true`                       | OIDC 공급자 생성 여부. 이미 있으면 `false`로 두면 기존 것을 조회해 씁니다 |
-| `tags`                 | `{}`                         | 생성 리소스 태그                                                            |
+| `github_branch`           | `main`                                    | 역할을 맡을 수 있는 브랜치                                                                           |
+| `role_name`               | `github-actions-tf-apps-ecr`              | IAM 역할 이름                                                                                        |
+| `ecr_repository_names`    | `["dev-web", "dev-was"]`                  | push를 허용할 리포지토리 이름 (접두어 포함)                                                          |
+| `create_oidc_provider`    | `true`                                    | OIDC 공급자 생성 여부. 이미 있으면 `false`로 두면 기존 것을 조회해 씁니다                          |
+| `tags`                    | `{}`                                      | 생성 리소스 태그                                                                                     |
 
 - 리전과 계정 ID는 모듈을 호출하는 쪽의 AWS provider 설정을 따릅니다. ECR 리포지토리가 있는 리전으로 provider를 설정하세요.
 - ECR 리포지토리 ARN은 이름으로 직접 만들기 때문에, 같은 구성에서 `aws_ecr_repository`를 함께 만들어도 됩니다.
@@ -290,13 +290,13 @@ gh variable list --repo kshelp/tf-apps
 
 자주 나오는 오류
 
-| 오류 메시지                                                      | 원인과 해결                                                                                                                                                                                                              |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 오류 메시지                                                      | 원인과 해결                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity`      | 신뢰 정책의 `sub`가 GitHub가 보내는 값과 다릅니다. 이 저장소는 immutable subject 형식(`repo:kshelp@21115109/tf-apps@1476221536:ref:refs/heads/main`)을 쓰므로 이 값이 신뢰 정책에 있어야 합니다. 그 밖에 저장소·브랜치가 다르거나, 1단계 OIDC 공급자가 없습니다. `repo:kshelp/tf-apps:ref:refs/heads/main` 철자와 대소문자를 확인하세요. `main` 이외의 브랜치에서 수동 실행해도 이 오류가 납니다. |
-| `Input required and not supplied: role-to-assume`              | `AWS_ROLE_ARN` Secret이 없거나 이름이 다릅니다.                                                                                                                                                                        |
-| `RepositoryNotFoundException` / `name unknown`               | ECR 리포지토리 이름 또는 `ECR_REPO_PREFIX`가 실제와 다르거나, `AWS_REGION`이 리포지토리가 있는 리전과 다릅니다.                                                                                                      |
-| push 단계에서 `denied: ... not authorized to perform: ecr:...` | 권한 정책의 `Resource` ARN(리전·계정·리포지토리 이름)이 실제와 다릅니다.                                                                                                                                             |
-| 빌드를 건너뛰었다는 경고                                         | 같은 태그가 이미 ECR에 있습니다. `gitops/<app>.yaml`의 태그를 올리세요.                                                                                                                                                |
+| `Input required and not supplied: role-to-assume`              | `AWS_ROLE_ARN` Secret이 없거나 이름이 다릅니다.                                                                                                                                                                                                                                                                                                                                                          |
+| `RepositoryNotFoundException` / `name unknown`               | ECR 리포지토리 이름 또는 `ECR_REPO_PREFIX`가 실제와 다르거나, `AWS_REGION`이 리포지토리가 있는 리전과 다릅니다.                                                                                                                                                                                                                                                                                        |
+| push 단계에서 `denied: ... not authorized to perform: ecr:...` | 권한 정책의 `Resource` ARN(리전·계정·리포지토리 이름)이 실제와 다릅니다.                                                                                                                                                                                                                                                                                                                               |
+| 빌드를 건너뛰었다는 경고                                         | 같은 태그가 이미 ECR에 있습니다. `gitops/<app>.yaml`의 태그를 올리세요.                                                                                                                                                                                                                                                                                                                                  |
 
 ## Terraform과 맞물리는 값
 
