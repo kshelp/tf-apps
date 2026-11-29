@@ -1,0 +1,104 @@
+name: Build and Push Images to ECR
+
+# web·was 이미지를 빌드해 ECR에 push한다 (scripts/push-images.sh 를 CI로 옮긴 것)
+#
+# 태그 규칙
+#   Argo CD는 이미지 이름(web, was)만 ECR 주소로 바꾸고 태그는 gitops/<app>.yaml 값을 그대로 쓴다.
+#   그래서 이 워크플로도 gitops/<app>.yaml 의 image 태그로 push한다.
+#   이미지를 바꾸려면 app/<app>/ 을 고치고 gitops/<app>.yaml 의 태그를 올려(예: 1.0.0 → 1.0.1) 함께 push한다.
+#   같은 태그가 이미 ECR에 있으면 덮어쓰지 않고 건너뛴다(태그 = 항상 같은 내용).
+#
+# 필요한 설정 (Settings → Secrets and variables → Actions)
+#   secrets.AWS_ROLE_ARN : GitHub OIDC로 맡을 IAM 역할 ARN (ECR push 권한)
+#   vars.AWS_REGION      : ECR 리전 (기본값 ap-northeast-2)
+#   vars.ECR_REPO_PREFIX : ECR 리포지토리 이름 앞부분 (예: "myproj/" → myproj/web). 없으면 web, was
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "gitops/web.yaml"
+      - "gitops/was.yaml"
+      - ".github/workflows/docker-publish.yml"
+
+  # GitHub Actions 화면에서 수동 실행 가능
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # AWS OIDC 인증
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-northeast-2' }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [web, was]
+
+    steps:
+      # 1. 소스 Checkout
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      # 2. gitops 매니페스트에서 이미지 태그 읽기 (예: was:1.0.0 → 1.0.0)
+      - name: Read image tag from gitops
+        id: tag
+        run: |
+          image=$(yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "gitops/${{ matrix.app }}.yaml")
+          tag="${image##*:}"
+          if [ -z "$tag" ] || [ "$tag" = "$image" ]; then
+            echo "::error file=gitops/${{ matrix.app }}.yaml::image 태그를 찾을 수 없습니다 (image: $image)"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "${{ matrix.app }} 태그: $tag"
+
+      # 3. AWS 인증 (OIDC)
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # 4. ECR 로그인
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # 5. 같은 태그가 이미 있으면 건너뛰기
+      - name: Check existing tag
+        id: exists
+        env:
+          REPO: ${{ vars.ECR_REPO_PREFIX }}${{ matrix.app }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "::warning file=gitops/${{ matrix.app }}.yaml::$REPO:$TAG 이 이미 ECR에 있어 건너뜁니다. app/${{ matrix.app }}을 바꿨다면 gitops/${{ matrix.app }}.yaml 의 태그를 올리세요."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 6. Docker Buildx 설정
+      - name: Set up Docker Buildx
+        if: steps.exists.outputs.skip == 'false'
+        uses: docker/setup-buildx-action@v3
+
+      # 7. 이미지 빌드 및 Push (EKS 노드가 x86_64 → linux/amd64)
+      - name: Build and Push
+        if: steps.exists.outputs.skip == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: app/${{ matrix.app }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPO_PREFIX }}${{ matrix.app }}:${{ steps.tag.outputs.tag }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
