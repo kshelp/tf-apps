@@ -1,0 +1,17 @@
+# web 파드의 NGINX 메트릭을 Prometheus가 수집하게 한다.
+# 흐름: Prometheus → web 파드 :9113 (exporter 사이드카) → 127.0.0.1:8081/stub_status (NGINX)
+# PodMonitor CRD는 테라폼이 먼저 설치한다(monitoring.tf).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  selector:
+    matchLabels:
+      app: web
+  podMetricsEndpoints:
+    - port: metrics # web.yaml의 exporter 컨테이너 포트 이름
+      path: /metrics
+      interval: 30s
