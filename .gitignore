@@ -6,3 +6,6 @@
 *.tfvars
 !*.tfvars.example
 crash.log
+
+# docs 제외
+docs/

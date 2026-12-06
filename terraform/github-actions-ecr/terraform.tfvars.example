@@ -1,0 +1,25 @@
+# cp terraform.tfvars.example terraform.tfvars 후 값을 바꾼다
+
+# [필수] GitHub 저장소 (owner/name)
+github_repository = "myorg/my-app"
+
+# [필수] push를 허용할 ECR 리포지토리 (워크플로의 vars.ECR_REPO_PREFIX + 앱 이름과 같아야 함)
+ecr_repository_names = ["dev-web", "dev-was"]
+
+# [필수] 계정에 GitHub OIDC 공급자가 이미 있으면 false (계정당 하나만 만들 수 있다)
+# 확인: aws iam list-open-id-connect-providers
+create_oidc_provider = false
+
+# [선택] immutable subject 형식의 sub 접두어. 없으면 "" (기본값)
+# 확인: curl -s https://api.github.com/repos/<owner>/<repo>/actions/oidc/customization/sub
+# github_sub_claim_prefix = "repo:<owner>@<owner_id>/<repo>@<repo_id>"
+
+# [선택] 역할을 맡을 수 있는 브랜치 (기본값 main)
+# github_branch = "main"
+
+# [선택] IAM 역할 이름 (기본값 github-actions-<저장소 이름>-ecr)
+# 바꾸면 역할을 새로 만들고 ARN도 바뀜 → Secret AWS_ROLE_ARN도 다시 등록
+# role_name = "github-actions-my-app-ecr"
+
+# [선택] 태그
+# tags = {}

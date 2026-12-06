@@ -8,6 +8,9 @@ data "aws_region" "current" {}
 locals {
   oidc_host = "token.actions.githubusercontent.com"
 
+  # 예: kshelp/tf-apps → github-actions-tf-apps-ecr
+  role_name = coalesce(var.role_name, "github-actions-${split("/", var.github_repository)[1]}-ecr")
+
   # 허용할 sub 클레임: 기존 형식(repo:<owner>/<repo>)과 immutable subject 형식(repo:<owner>@<id>/<repo>@<id>)
   # StringEquals에 값을 여러 개 주면 그중 하나만 맞아도 된다(OR)
   github_sub_claims = [
@@ -69,7 +72,7 @@ data "aws_iam_policy_document" "trust" {
 }
 
 resource "aws_iam_role" "github_actions_ecr" {
-  name                 = var.role_name
+  name                 = local.role_name
   description          = "GitHub Actions (${var.github_repository}) ECR push"
   assume_role_policy   = data.aws_iam_policy_document.trust.json
   max_session_duration = 3600
