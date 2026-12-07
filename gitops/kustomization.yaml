@@ -12,7 +12,7 @@ kind: Kustomization
 resources:
   - was.yaml
   - web.yaml
-  - web-monitor.yaml
+  #- web-monitor.yaml
 
 # NGINX 설정(default.conf, status.conf)으로 ConfigMap web-nginx를 만든다.
 # 이름 뒤에 내용 해시가 붙고(web-nginx-xxxxx) Deployment의 참조도 함께 바뀌므로,
