@@ -1,6 +1,6 @@
 # 5.7 GitOps 적용
 
-EKS에 배포되는 web(NGINX)·was(Flask) 앱의 이미지 소스와 Argo CD용 매니페스트, 그리고 GitHub Actions가 ECR에 push할 때 쓰는 IAM 역할의 Terraform 코드를 담은 저장소입니다. VPC·EKS·ECR·Argo CD 같은 인프라는 별도 저장소(`tf`)의 Terraform이 만듭니다.
+EKS에 배포되는 web(NGINX)·was(Flask) 앱의 이미지 소스와 Argo CD용 매니페스트를 담은 저장소입니다. VPC·EKS·ECR·Argo CD 같은 인프라와 GitHub Actions가 ECR에 push할 때 쓰는 IAM 역할은 별도 저장소(`tf`)의 Terraform이 만듭니다.
 
 ## 5.7.1 디렉터리 구조
 
@@ -17,12 +17,6 @@ gitops/
   status.conf         # NGINX 상태 페이지 ┴→ ConfigMap web-nginx로 생성
 .github/workflows/
   docker-publish.yml  # web·was 이미지를 빌드해 ECR에 push
-terraform/github-actions-ecr/  # GitHub Actions용 IAM 역할 (OIDC 신뢰 정책 + ECR push 권한)
-  main.tf                   # OIDC 공급자, IAM 역할, 권한 정책
-  variables.tf              # 입력 변수
-  outputs.tf                # role_arn, oidc_provider_arn
-  versions.tf               # Terraform·AWS provider 버전
-  terraform.tfvars.example  # 변수 값 예시 (복사해서 terraform.tfvars로 사용)
 ```
 
 요청 흐름: ALB → web 노드 :30080 → NGINX 파드 :80 → NLB `was.cloud.local:5000` → was 노드 :30500 → Flask 파드 :5000
@@ -212,79 +206,36 @@ aws iam get-role --role-name github-actions-tf-apps-ecr --query Role.Arn --outpu
 
 ##### Terraform으로 생성 (1·2단계 한 번에)
 
-[`terraform/github-actions-ecr/`](terraform/github-actions-ecr/)가 OIDC 공급자(선택), 신뢰 정책, ECR push 권한, 역할을 한꺼번에 만듭니다. Terraform 1.5 이상, AWS provider 6.0 이상과 IAM 역할을 만들 수 있는 AWS 자격 증명이 필요합니다.
+인프라 저장소 `tf`의 [`ch05/5.6/github_actions.tf`](https://github.com/kshelp/tf/blob/main/ch05/5.6/github_actions.tf)가 OIDC 공급자(선택), 신뢰 정책, ECR push 권한, 역할을 한꺼번에 만듭니다. 계정 공통 리소스이므로 `deployers_env` 워크스페이스(기본 `dev`)에서만 만듭니다.
 
-**방법 A. 폴더에서 직접 실행 (권장)**
+- 저장소(`owner/name`)는 `gitops_repo_url`에서 가져옵니다.
+- push 대상은 `environments`의 모든 환경의 `<env>-web`, `<env>-was` 리포지토리입니다.
+- 역할 이름은 `github-actions-<저장소 이름>-ecr` (이 저장소는 `github-actions-tf-apps-ecr`)입니다.
 
-인프라와 State가 분리되므로, 인프라를 `terraform destroy`로 지웠다 다시 만들어도 역할 ARN이 그대로여서 GitHub Secret을 다시 등록하지 않아도 됩니다.
+`ch05/5.6/terraform.tfvars`에 다음 값을 지정합니다.
+
+```hcl
+github_create_oidc_provider = false # 계정에 OIDC 공급자가 없으면 true
+github_sub_claim_prefix     = "repo:kshelp@21115109/tf-apps@1476221536"
+```
+
+`terraform apply` 후 역할 ARN을 확인합니다(4단계에서 사용).
 
 ```bash
-cd terraform/github-actions-ecr
-cp terraform.tfvars.example terraform.tfvars   # 값을 실제 환경에 맞게 수정
-
-export AWS_REGION=ap-northeast-2               # ECR 리포지토리가 있는 리전
-terraform init
-terraform plan
-terraform apply
-
-terraform output -raw role_arn                 # 4단계에서 쓸 역할 ARN
+terraform -chdir=ch05/5.6 output -raw github_actions_role_arn
 ```
 
-이 저장소의 `terraform.tfvars` 예시입니다.
+| 변수                          | 필수   | 기본값   | 설명                                                                                      |
+| ----------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------- |
+| `github_create_oidc_provider` | 예     | -        | `true`면 OIDC 공급자를 새로 만들고, `false`면 계정에 있는 것을 조회해 씁니다              |
+| `github_sub_claim_prefix`     | 아니요 | `""`     | immutable subject 형식의 `sub` 접두어. **이 저장소에서는 꼭 지정해야 합니다**             |
+| `github_branch`               | 아니요 | `main`   | 역할을 맡을 수 있는 브랜치                                                                |
+| `github_actions_role_name`    | 아니요 | `null`   | IAM 역할 이름. `null`이면 `github-actions-<저장소 이름>-ecr`                              |
+| `github_actions_ecr`          | 아니요 | `true`   | `false`면 역할을 만들지 않습니다                                                          |
 
-```hcl
-github_repository       = "kshelp/tf-apps"
-github_sub_claim_prefix = "repo:kshelp@21115109/tf-apps@1476221536"
-ecr_repository_names    = ["dev-web", "dev-was"]
-create_oidc_provider    = false # 계정에 OIDC 공급자가 없으면 true
-```
-
-`terraform.tfvars`와 State 파일(`terraform.tfstate`)은 `.gitignore`로 제외되어 로컬에만 남습니다. State를 잃으면 Terraform이 기존 역할을 알지 못하므로 지우지 마세요.
-
-**방법 B. 다른 Terraform 구성에서 모듈로 호출**
-
-```hcl
-module "github_actions_ecr" {
-  source = "git::https://github.com/kshelp/tf-apps.git//terraform/github-actions-ecr?ref=main"
-
-  github_repository       = "kshelp/tf-apps"
-  github_sub_claim_prefix = "repo:kshelp@21115109/tf-apps@1476221536"
-  ecr_repository_names    = ["dev-web", "dev-was"] # 인프라 ecr.tf의 <env>-<app>, ECR_REPO_PREFIX = "dev-"
-
-  # 계정에 GitHub OIDC 공급자가 이미 있으면 false (1단계 확인 결과)
-  create_oidc_provider = false
-}
-
-output "github_actions_role_arn" {
-  value = module.github_actions_ecr.role_arn # → GitHub Secret AWS_ROLE_ARN
-}
-```
-
-`terraform apply` 후 `terraform output -raw github_actions_role_arn` 값을 4단계에서 사용합니다.
-
-**입력 변수**
-
-| 변수                        | 필수   | 기본값   | 설명                                                                                                                                             |
-| --------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `github_repository`       | 예     | -        | 역할을 맡을 수 있는 저장소 (`owner/name` 형식)                                                                                                 |
-| `ecr_repository_names`    | 예     | -        | push를 허용할 리포지토리 이름 (접두어 포함, 하나 이상)                                                                                           |
-| `create_oidc_provider`    | 예     | -        | `true`면 OIDC 공급자를 새로 만들고, `false`면 계정에 있는 것을 조회해 씁니다                                                                 |
-| `github_sub_claim_prefix` | 아니요 | `""`   | immutable subject 형식의 `sub` 접두어. 기존 형식과 함께 허용합니다. 비우면 기존 형식만 허용하므로 **이 저장소에서는 꼭 지정해야 합니다** |
-| `github_branch`           | 아니요 | `main` | 역할을 맡을 수 있는 브랜치                                                                                                                       |
-| `role_name`               | 아니요 | `null` | IAM 역할 이름. `null`이면 `github-actions-<저장소 이름>-ecr` (이 저장소는 `github-actions-tf-apps-ecr`)                                    |
-| `tags`                    | 아니요 | `{}`   | 생성 리소스 태그                                                                                                                                 |
-
-**출력**
-
-| 출력                  | 설명                                       |
-| --------------------- | ------------------------------------------ |
-| `role_arn`          | GitHub Secret `AWS_ROLE_ARN`에 등록할 값 |
-| `oidc_provider_arn` | GitHub OIDC 공급자 ARN                     |
-
-- 권한 정책의 리전과 계정 ID는 실행할 때의 AWS provider 설정을 따릅니다. ECR 리포지토리가 있는 리전으로 실행하세요.
-- ECR 리포지토리 ARN은 이름으로 직접 만들기 때문에, 리포지토리가 아직 없어도 역할을 먼저 만들 수 있습니다.
-- `role_name`을 바꾸면 역할이 새로 만들어져 ARN도 바뀝니다. Secret `AWS_ROLE_ARN`을 다시 등록하세요.
-- `create_oidc_provider = true`로 만든 공급자는 `terraform destroy` 때 함께 지워집니다. 같은 계정의 다른 저장소가 그 공급자를 쓰고 있다면 주의하세요.
+- `github_actions_role_name`을 바꾸면 역할이 새로 만들어져 ARN도 바뀝니다. Secret `AWS_ROLE_ARN`을 다시 등록하세요.
+- `github_create_oidc_provider = true`로 만든 공급자는 `terraform destroy` 때 함께 지워집니다. 같은 계정의 다른 저장소가 그 공급자를 쓰고 있다면 주의하세요.
+- 5.6 dev 워크스페이스를 `terraform destroy`하면 역할도 지워집니다. 다시 `apply`하면 같은 이름으로 만들어지므로 ARN은 같습니다.
 
 #### (3) ECR 리포지토리 이름 확인 (`ECR_REPO_PREFIX`)
 
@@ -353,7 +304,7 @@ gh variable list --repo kshelp/tf-apps
 | `Input required and not supplied: role-to-assume`              | `AWS_ROLE_ARN` Secret이 없거나 이름이 다릅니다.                                                                                                                                                                                                                                                                                                                                                          |
 | `RepositoryNotFoundException` / `name unknown`               | ECR 리포지토리 이름 또는 `ECR_REPO_PREFIX`가 실제와 다르거나, `AWS_REGION`이 리포지토리가 있는 리전과 다릅니다.                                                                                                                                                                                                                                                                                        |
 | push 단계에서 `denied: ... not authorized to perform: ecr:...` | 권한 정책의 `Resource` ARN(리전·계정·리포지토리 이름)이 실제와 다릅니다.                                                                                                                                                                                                                                                                                                                               |
-| Terraform `EntityAlreadyExists` (OIDC 공급자)                  | 계정에 GitHub OIDC 공급자가 이미 있습니다. `create_oidc_provider = false`로 바꿉니다.                                                                                                                                                                                                                                                                                                                    |
+| Terraform `EntityAlreadyExists` (OIDC 공급자)                  | 계정에 GitHub OIDC 공급자가 이미 있습니다. `github_create_oidc_provider = false`로 바꿉니다.                                                                                                                                                                                                                                                                                                                    |
 | Argo CD 동기화 오류에 `PodMonitor`가 나옴                      | 클러스터에 Prometheus Operator CRD가 없습니다. 5.7.1의 안내를 참고하세요.                                                                                                                                                                                                                                                                                                                                  |
 | 빌드를 건너뛰었다는 경고                                         | 같은 태그가 이미 ECR에 있습니다. `gitops/<app>.yaml`의 태그를 올리세요.                                                                                                                                                                                                                                                                                                                                  |
 
@@ -361,7 +312,7 @@ gh variable list --repo kshelp/tf-apps
 
 - `web.yaml` / `was.yaml`의 `nodePort`(30080 / 30500)는 로드 밸런서 대상 그룹 포트와 같아야 하며, Argo CD Application이 Terraform 변수(`web_node_port` / `was_node_port`)로 덮어씁니다 (`argocd.tf`의 `kustomize.patches`).
 - 이미지 이름 `web`, `was`는 Argo CD Application이 ECR 주소로 바꿉니다 (`argocd.tf`의 `kustomize.images`). `ECR_REPO_PREFIX`는 이 ECR 주소와 일치하도록 설정해야 합니다.
-- `terraform/github-actions-ecr`의 `ecr_repository_names`는 인프라 `ecr.tf`가 만드는 리포지토리 이름(`<env>-<app>`), 그리고 `ECR_REPO_PREFIX` + 앱 이름과 같아야 합니다.
+- GitHub Actions 역할(`github_actions.tf`)의 push 대상은 인프라 `ecr.tf`가 만드는 리포지토리 이름(`<env>-<app>`)이며, `ECR_REPO_PREFIX` + 앱 이름과 같아야 합니다.
 - Argo CD가 이 저장소를 보게 하려면 인프라의 `terraform.tfvars`에 다음 값을 지정합니다.
 
   ```hcl
